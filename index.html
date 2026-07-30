@@ -1327,7 +1327,7 @@ function gradeMath(){
 async function translateWord(w){
   w=w.trim().toLowerCase();
   if(EN_DICT[w])return EN_DICT[w];
-  // 百度翻译API（免费，无需密钥）
+  // 百度翻译API - 获取完整释义
   try{
     const r=await fetch('https://fanyi.baidu.com/sug',{
       method:'POST',
@@ -1335,11 +1335,19 @@ async function translateWord(w){
       body:'kw='+encodeURIComponent(w)
     });
     const j=await r.json();
-    if(j&&j.data&&j.data.length>0&&j.data[0].v){
-      return j.data[0].v.replace(/^v\.?/i,'').replace(/^n\.?/i,'').replace(/^adj\.?/i,'').replace(/^adv\.?/i,'').trim()||j.data[0].v;
+    if(j&&j.data&&j.data.length>0){
+      // 合并所有翻译结果，保留更多释义
+      const meanings=j.data.map(d=>{
+        let v=d.v||'';
+        // 保留词性标注，让释义更丰富
+        return v.replace(/^v\.?\s*/i,'动 ').replace(/^n\.?\s*/i,'名 ').replace(/^adj\.?\s*/i,'形 ').replace(/^adv\.?\s*/i,'副 ').replace(/^prep\.?\s*/i,'介 ').trim();
+      });
+      // 去重并合并
+      const uniq=[...new Set(meanings.filter(m=>m))];
+      return uniq.join('；')||j.data[0].v;
     }
   }catch(e){}
-  // 兜底
+  // 兜底：MyMemory
   try{const r=await fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(w)+'&langpair=en|zh-CN');const j=await r.json();if(j&&j.responseData&&j.responseData.translatedText){let t=j.responseData.translatedText;if(t&&t.indexOf('MYMEMORY')===-1&&t.toLowerCase()!==w)return t}}catch(e){}
   return '（未找到）';
 }
@@ -1368,7 +1376,8 @@ function renderEnglish(){
   const bookHTML=words.length?words.map((w,i)=>(
     '<div style="display:flex;align-items:center;gap:8px;background:#f1f8e9;border:2px solid #c8e6c9;border-radius:10px;padding:6px 10px;margin:4px 0">'+
     '<button class="speak-btn" data-speak="'+w.word+'" data-lang="en-US" style="border:none;background:#c8e6c9;color:#388e3c;border-radius:50%;width:34px;height:34px;font-size:14px">🔊</button>'+
-    '<span style="font-weight:800;min-width:90px">'+w.word+'</span><span style="color:#5d6d5d;flex:1">'+(w.trans||'…')+'</span>'+
+    '<span style="font-weight:800;min-width:90px">'+w.word+'</span><span style="color:#5d6d5d;flex:1;font-size:14px" id="transText'+i+'">'+(w.trans||'…')+'</span>'+
+    '<button class="btn ghost sm" data-edtrans="'+i+'" title="修改翻译" style="font-size:12px;padding:3px 6px">✏️</button>'+
     '<span style="cursor:pointer;font-size:20px" data-star="'+i+'">'+(w.familiar?'⭐':'☆')+'</span>'+
     '<button class="btn ghost sm" data-del="'+i+'">🗑</button></div>'
   )).join(''):'<div style="text-align:center;color:#5d6d5d;padding:20px">还没有单词，在下面添加吧！</div>';
@@ -1403,6 +1412,15 @@ function renderEnglish(){
     $('#enAdd').onclick=addWord;$('#enInput').addEventListener('keydown',e=>{if(e.key==='Enter')addWord()});
     $$('[data-star]').forEach(s=>s.onclick=()=>{const i=+s.dataset.star;const u=getCurrentUnit();u.words[i].familiar=!u.words[i].familiar;saveState();renderEnglish()});
     $$('[data-del]').forEach(b=>b.onclick=()=>{const u=getCurrentUnit();u.words.splice(+b.dataset.del,1);saveState();renderEnglish()});
+    // 手动编辑翻译
+    $$('[data-edtrans]').forEach(b=>b.onclick=()=>{
+      const i=+b.dataset.edtrans;const u=getCurrentUnit();const w=u.words[i];
+      modal('<h3>✏️ 修改翻译</h3>'+
+        '<div style="font-size:22px;font-weight:900;color:#388e3c;margin-bottom:8px">'+w.word+'</div>'+
+        '<textarea id="edTransText" style="width:100%;border:2px solid #a5d6a7;border-radius:10px;padding:10px;font-size:15px;min-height:80px;resize:vertical">'+(w.trans||'')+'</textarea>'+
+        '<div class="actions" style="margin-top:10px"><button class="btn" id="edTransOk">保存</button><button class="btn ghost" onclick="document.getElementById(\'modalRoot\').innerHTML=\'\'">取消</button></div>');
+      $('#edTransOk').onclick=()=>{const v=$('#edTransText').value.trim();if(v){w.trans=v;saveState();closeModal();renderEnglish();toast('翻译已更新 ✅')}};
+    });
   }
   $$('[data-entab]').forEach(b=>b.onclick=()=>{S.enTab=b.dataset.entab;saveState();renderEnglish()});
   if(enTab==='dictate')startDictate();
