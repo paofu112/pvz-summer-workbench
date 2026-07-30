@@ -1324,34 +1324,55 @@ function gradeMath(){
 }
 
 /* ============ 英语乐园 ============ */
-async function translateWord(w){
+function translateWord(w){
   w=w.trim().toLowerCase();
-  if(EN_DICT[w])return EN_DICT[w];
-  // 百度翻译API - 获取完整释义
-  try{
-    const r=await fetch('https://fanyi.baidu.com/sug',{
-      method:'POST',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'kw='+encodeURIComponent(w)
-    });
-    const j=await r.json();
-    if(j&&j.data&&j.data.length>0){
-      // 合并所有翻译结果，保留更多释义
-      const meanings=j.data.map(d=>{
-        let v=d.v||'';
-        // 保留词性标注，让释义更丰富
-        return v.replace(/^v\.?\s*/i,'动 ').replace(/^n\.?\s*/i,'名 ').replace(/^adj\.?\s*/i,'形 ').replace(/^adv\.?\s*/i,'副 ').replace(/^prep\.?\s*/i,'介 ').trim();
-      });
-      // 去重并合并
-      const uniq=[...new Set(meanings.filter(m=>m))];
-      return uniq.join('；')||j.data[0].v;
+  if(EN_DICT[w])return Promise.resolve(EN_DICT[w]);
+  // 有道翻译API - JSONP方式（绕过CORS限制）
+  return new Promise((resolve)=>{
+    const cb='_ydcb'+Date.now();
+    const script=document.createElement('script');
+    const timeout=setTimeout(()=>{
+      cleanup();
+      // 兜底：MyMemory
+      fallbackMyMemory(w).then(resolve);
+    },8000);
+    function cleanup(){
+      clearTimeout(timeout);
+      if(window[cb])delete window[cb];
+      if(script.parentNode)script.parentNode.removeChild(script);
     }
-  }catch(e){}
-  // 兜底：MyMemory
+    window[cb]=function(j){
+      cleanup();
+      if(j&&j.data&&j.data.entries&&j.data.entries.length>0){
+        const exact=j.data.entries.find(e=>e.entry===w);
+        const entry=exact||j.data.entries[0];
+        let explain=entry.explain||'';
+        if(explain){
+          explain=explain
+            .replace(/\bn\.\s*/gi,'名 ').replace(/\bv\.\s*/gi,'动 ')
+            .replace(/\badj\.\s*/gi,'形 ').replace(/\badv\.\s*/gi,'副 ')
+            .replace(/\bprep\.\s*/gi,'介 ').replace(/\bconj\.\s*/gi,'连 ')
+            .replace(/\bpron\.\s*/gi,'代 ').replace(/\bnum\.\s*/gi,'数 ')
+            .replace(/\bart\.\s*/gi,'冠 ').replace(/\bint\.\s*/gi,'叹 ')
+            .replace(/\baux\.\s*/gi,'助 ').replace(/\bdet\.\s*/gi,'限 ')
+            .trim();
+          resolve(explain);
+          return;
+        }
+      }
+      // 有道没结果，兜底MyMemory
+      fallbackMyMemory(w).then(resolve);
+    };
+    script.src='https://dict.youdao.com/suggest?num=5&ver=3.0&doctype=json&cache=false&le=en&q='+encodeURIComponent(w)+'&callback='+cb;
+    script.onerror=()=>{cleanup();fallbackMyMemory(w).then(resolve);};
+    document.head.appendChild(script);
+  });
+}
+async function fallbackMyMemory(w){
   try{const r=await fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(w)+'&langpair=en|zh-CN');const j=await r.json();if(j&&j.responseData&&j.responseData.translatedText){let t=j.responseData.translatedText;if(t&&t.indexOf('MYMEMORY')===-1&&t.toLowerCase()!==w)return t}}catch(e){}
   return '（未找到）';
 }
-/* ============ 英语乐园（百度翻译 + 单元文件夹 + 拼写听写） ============ */
+/* ============ 英语乐园（有道翻译 + 单元文件夹 + 拼写听写） ============ */
 function getCurrentUnit(){
   if(!S.englishUnits||!S.englishUnits.length)S.englishUnits=[{name:'默认',words:[]}];
   if(S.englishUnitIdx==null||S.englishUnitIdx>=S.englishUnits.length)S.englishUnitIdx=0;
@@ -1446,7 +1467,7 @@ async function addWord(){
   if(!w){toast('先输入单词');return}
   const unit=getCurrentUnit();
   if(unit.words.some(x=>x.word.toLowerCase()===w.toLowerCase())){toast('已在单词本里');inp.value='';return}
-  toast('百度翻译查询中…');
+  toast('有道翻译查询中…');
   const trans=await translateWord(w);
   unit.words.push({word:w,trans,familiar:true});saveState();inp.value='';
   speak(w,'en-US');renderEnglish();
