@@ -555,7 +555,8 @@ function defaultState(){
     garden:[], // [{col,row,type,date}] type: sunflower/peashooter/wallnut
     shop:{freeCard:0, park:0}, // 免写卡数量、游乐场次数
     pet:{name:'',life:100,alive:true,lastDay:dayKey()},
-    english:[],
+    englishUnits:[{name:'默认',words:[]}],
+    englishUnitIdx:0,
     enTab:'book'
   };
 }
@@ -1035,12 +1036,44 @@ function gradeMath(){
 async function translateWord(w){
   w=w.trim().toLowerCase();
   if(EN_DICT[w])return EN_DICT[w];
+  // 百度翻译API（免费，无需密钥）
+  try{
+    const r=await fetch('https://fanyi.baidu.com/sug',{
+      method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'kw='+encodeURIComponent(w)
+    });
+    const j=await r.json();
+    if(j&&j.data&&j.data.length>0&&j.data[0].v){
+      return j.data[0].v.replace(/^v\.?/i,'').replace(/^n\.?/i,'').replace(/^adj\.?/i,'').replace(/^adv\.?/i,'').trim()||j.data[0].v;
+    }
+  }catch(e){}
+  // 兜底
   try{const r=await fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(w)+'&langpair=en|zh-CN');const j=await r.json();if(j&&j.responseData&&j.responseData.translatedText){let t=j.responseData.translatedText;if(t&&t.indexOf('MYMEMORY')===-1&&t.toLowerCase()!==w)return t}}catch(e){}
-  return '（请查词典）';
+  return '（未找到）';
+}
+/* ============ 英语乐园（百度翻译 + 单元文件夹 + 拼写听写） ============ */
+function getCurrentUnit(){
+  if(!S.englishUnits||!S.englishUnits.length)S.englishUnits=[{name:'默认',words:[]}];
+  if(S.englishUnitIdx==null||S.englishUnitIdx>=S.englishUnits.length)S.englishUnitIdx=0;
+  return S.englishUnits[S.englishUnitIdx];
 }
 function renderEnglish(){
-  const words=S.english;const done=!!((S.tasks[dayKey()]||{})['english']);
+  const unit=getCurrentUnit();
+  const words=unit.words;
+  const done=!!((S.tasks[dayKey()]||{})['english']);
   const enTab=S.enTab||'book';
+
+  // 单元选择器
+  const unitSelector='<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">'+
+    '<span style="font-weight:800;color:#388e3c">📁 单元：</span>'+
+    '<select id="unitSelect" style="border:2px solid #a5d6a7;border-radius:10px;padding:6px 10px;font-size:14px;font-weight:700;background:#fff">'+
+    S.englishUnits.map((u,i)=>'<option value="'+i+'"'+(i===S.englishUnitIdx?' selected':'')+'>'+u.name+' ('+u.words.length+'词)</option>').join('')+
+    '</select>'+
+    '<button class="btn ghost sm" id="newUnitBtn">➕ 新建单元</button>'+
+    (S.englishUnits.length>1?'<button class="btn ghost sm" id="delUnitBtn" style="color:#ef5350">🗑 删此单元</button>':'')+
+    '</div>';
+
   const bookHTML=words.length?words.map((w,i)=>(
     '<div style="display:flex;align-items:center;gap:8px;background:#f1f8e9;border:2px solid #c8e6c9;border-radius:10px;padding:6px 10px;margin:4px 0">'+
     '<button class="speak-btn" data-speak="'+w.word+'" data-lang="en-US" style="border:none;background:#c8e6c9;color:#388e3c;border-radius:50%;width:34px;height:34px;font-size:14px">🔊</button>'+
@@ -1060,9 +1093,10 @@ function renderEnglish(){
     (done?'':'<div class="task-item" style="margin-bottom:12px"><div class="t-ico">🔤</div><div class="t-info"><div class="t-name">英语乐园今日任务</div><div class="t-desc">添加并掌握今日单词 +5☀️ 种🧱</div></div><button class="btn sm" data-do="english">☑️ 完成</button></div>')+
     (done?'<div class="task-item done" style="margin-bottom:12px"><div class="t-ico">🧱</div><div class="t-info"><div class="t-name">今日已完成 ✅</div><div class="t-desc">坚果墙已在花园里矗立</div></div></div>':'')+
 
-    '<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">'+
+    '<div class="card">'+unitSelector+
+    '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">'+
     '<button class="btn '+(enTab==='book'?'':'ghost')+' sm" data-entab="book">📚 单词本('+words.length+')</button>'+
-    '<button class="btn '+(enTab==='dictate'?'':'ghost')+' sm" data-entab="dictate">🎧 听写</button>'+
+    '<button class="btn '+(enTab==='dictate'?'':'ghost')+' sm" data-entab="dictate">✏️ 拼写听写</button>'+
     '<button class="btn '+(enTab==='review'?'':'ghost')+' sm" data-entab="review">🔁 复习本('+review.length+')</button></div>'+
     (enTab==='book'?(
       '<div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap"><input class="field" id="enInput" placeholder="输入英语单词，如 apple" style="flex:1;min-width:180px;border:2px solid #a5d6a7;border-radius:10px;padding:8px 12px;font-size:15px">'+
@@ -1070,57 +1104,102 @@ function renderEnglish(){
     :enTab==='dictate'?('<div id="dictateArea"></div>'):('<div>'+reviewHTML+'</div>'))+'</div>';
 
   bindSpeak();bindTask();
+  // 单元选择
+  $('#unitSelect').onchange=function(){S.englishUnitIdx=+this.value;saveState();renderEnglish()};
+  $('#newUnitBtn').onclick=function(){askNewUnit()};
+  const delBtn=$('#delUnitBtn');if(delBtn)delBtn.onclick=function(){deleteCurrentUnit()};
   if(enTab==='book'){
     $('#enAdd').onclick=addWord;$('#enInput').addEventListener('keydown',e=>{if(e.key==='Enter')addWord()});
-    $$('[data-star]').forEach(s=>s.onclick=()=>{const i=+s.dataset.star;S.english[i].familiar=!S.english[i].familiar;saveState();renderEnglish()});
-    $$('[data-del]').forEach(b=>b.onclick=()=>{S.english.splice(+b.dataset.del,1);saveState();renderEnglish()});
+    $$('[data-star]').forEach(s=>s.onclick=()=>{const i=+s.dataset.star;const u=getCurrentUnit();u.words[i].familiar=!u.words[i].familiar;saveState();renderEnglish()});
+    $$('[data-del]').forEach(b=>b.onclick=()=>{const u=getCurrentUnit();u.words.splice(+b.dataset.del,1);saveState();renderEnglish()});
   }
   $$('[data-entab]').forEach(b=>b.onclick=()=>{S.enTab=b.dataset.entab;saveState();renderEnglish()});
   if(enTab==='dictate')startDictate();
 }
+function askNewUnit(){
+  modal('<h3>📁 新建单词单元</h3>'+
+    '<input id="unitNameInput" maxlength="20" placeholder="如：第一单元、水果词汇">'+
+    '<div class="actions"><button class="btn" id="unitNameOk">创建</button><button class="btn ghost" onclick="document.getElementById(\'modalRoot\').innerHTML=\'\'">取消</button></div>');
+  const inp=$('#unitNameInput');inp.focus();
+  const ok=()=>{const n=inp.value.trim();if(!n){toast('输入单元名');return}
+    S.englishUnits.push({name:n,words:[]});S.englishUnitIdx=S.englishUnits.length-1;saveState();closeModal();renderEnglish();};
+  $('#unitNameOk').onclick=ok;inp.addEventListener('keydown',e=>{if(e.key==='Enter')ok()});
+}
+function deleteCurrentUnit(){
+  if(S.englishUnits.length<=1){toast('至少保留一个单元');return}
+  const name=S.englishUnits[S.englishUnitIdx].name;
+  modal('<h3>⚠️ 删除单元</h3><p>确定删除「'+name+'」吗？里面的单词也会一起删除。</p>'+
+    '<div class="actions"><button class="btn coral" id="delUnitConfirm">确认删除</button><button class="btn ghost" onclick="document.getElementById(\'modalRoot\').innerHTML=\'\'">取消</button></div>');
+  $('#delUnitConfirm').onclick=()=>{S.englishUnits.splice(S.englishUnitIdx,1);S.englishUnitIdx=Math.min(S.englishUnitIdx,S.englishUnits.length-1);saveState();closeModal();renderEnglish();toast('已删除单元')};
+}
 async function addWord(){
   const inp=$('#enInput');const w=inp.value.trim();
   if(!w){toast('先输入单词');return}
-  if(S.english.some(x=>x.word.toLowerCase()===w.toLowerCase())){toast('已在单词本里');inp.value='';return}
-  toast('查询释义中…');
+  const unit=getCurrentUnit();
+  if(unit.words.some(x=>x.word.toLowerCase()===w.toLowerCase())){toast('已在单词本里');inp.value='';return}
+  toast('百度翻译查询中…');
   const trans=await translateWord(w);
-  S.english.push({word:w,trans,familiar:true});saveState();inp.value='';
+  unit.words.push({word:w,trans,familiar:true});saveState();inp.value='';
   speak(w,'en-US');renderEnglish();
 }
 let dictState=null;
 function startDictate(){
-  const list=S.english.slice();
+  const unit=getCurrentUnit();
+  const list=unit.words.slice();
   const area=$('#dictateArea');
-  if(!list.length){area.innerHTML='<div style="text-align:center;color:#5d6d5d;padding:20px">还没有单词，先去"单词本"添加吧 📚</div>';return}
-  dictState={list:shuffle(list,'dict'),idx:0,correct:0,wrong:0};
+  // 单元选择（听写时可切换）
+  const unitPickHTML='<div style="margin-bottom:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
+    '<span style="font-weight:800;color:#388e3c">听写单元：</span>'+
+    '<select id="dictUnitSelect" style="border:2px solid #a5d6a7;border-radius:10px;padding:6px 10px;font-size:14px;font-weight:700;background:#fff">'+
+    S.englishUnits.map((u,i)=>'<option value="'+i+'"'+(i===S.englishUnitIdx?' selected':'')+'>'+u.name+' ('+u.words.length+'词)</option>').join('')+
+    '</select></div>';
+
+  if(!list.length){area.innerHTML=unitPickHTML+'<div style="text-align:center;color:#5d6d5d;padding:20px">当前单元还没有单词，先去"单词本"添加吧 📚</div>';return}
+  dictState={list:shuffle(list,'dict'),idx:0,correct:0,wrong:0,unitIdx:S.englishUnitIdx};
   renderDictateStep();
 }
 function renderDictateStep(){
   const area=$('#dictateArea');if(!dictState)return;
   if(dictState.idx>=dictState.list.length){
-    area.innerHTML='<div style="font-size:18px;font-weight:900;margin:8px 0">听写结束！✅ '+dictState.correct+' 道 ❌ '+dictState.wrong+' 道'+
-      (dictState.wrong===0?' 🎉全部正确！':' 错题已进复习本')+'</div>'+
+    area.innerHTML=
+      '<div style="margin-bottom:10px"><select id="dictUnitSelect2" style="border:2px solid #a5d6a7;border-radius:10px;padding:6px 10px;font-size:14px;font-weight:700;background:#fff">'+
+      S.englishUnits.map((u,i)=>'<option value="'+i+'"'+(i===S.englishUnitIdx?' selected':'')+'>'+u.name+' ('+u.words.length+'词)</option>').join('')+'</select></div>'+
+      '<div style="font-size:18px;font-weight:900;margin:8px 0">拼写听写结束！✅ '+dictState.correct+' 道 ❌ '+dictState.wrong+' 道'+
+      (dictState.wrong===0?' 🎉全部正确！':' 错题已标记不熟悉')+'</div>'+
       '<button class="btn sm" id="dictAgain">🔁 再听写</button>';
+    $('#dictUnitSelect2').onchange=function(){S.englishUnitIdx=+this.value;saveState();startDictate()};
     $('#dictAgain').onclick=()=>{completeTask('english','英语乐园');startDictate()};return;
   }
   const w=dictState.list[dictState.idx];
   area.innerHTML=
+    '<div style="margin-bottom:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
+    '<span style="font-weight:800;color:#388e3c">听写单元：</span>'+
+    '<select id="dictUnitSelectX" style="border:2px solid #a5d6a7;border-radius:10px;padding:6px 10px;font-size:14px;font-weight:700;background:#fff">'+
+    S.englishUnits.map((u,i)=>'<option value="'+i+'"'+(i===S.englishUnitIdx?' selected':'')+'>'+u.name+' ('+u.words.length+'词)</option>').join('')+
+    '</select></div>'+
     '<div style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap">'+
     '<div><div style="font-weight:800;color:#5d6d5d">第 '+(dictState.idx+1)+' / '+dictState.list.length+' 题</div>'+
-    '<div style="font-size:14px;color:#5d6d5d">听发音写出中文意思：</div></div>'+
+    '<div style="font-size:14px;color:#5d6d5d">🔊 听发音，拼写英文单词：</div></div>'+
     '<button class="speak-btn" id="dictPlay" style="width:50px;height:50px;font-size:22px;border:none;background:#c8e6c9;border-radius:50%">🔊</button>'+
     '<span style="flex:1"></span><button class="btn ghost sm" id="dictSkip">⏭ 跳过</button></div>'+
-    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><input class="field" id="dictAns" placeholder="写出中文意思" style="flex:1;min-width:180px;border:2px solid #a5d6a7;border-radius:10px;padding:8px 12px;font-size:15px">'+
+    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><input class="field" id="dictAns" placeholder="拼写英文单词（如 apple）" style="flex:1;min-width:180px;border:2px solid #a5d6a7;border-radius:10px;padding:8px 12px;font-size:15px">'+
     '<button class="btn sm" id="dictCheck">✔ 核对</button></div><div id="dictMsg"></div>';
+  $('#dictUnitSelectX').onchange=function(){S.englishUnitIdx=+this.value;saveState();startDictate()};
   const play=()=>speak(w.word,'en-US');
   $('#dictPlay').onclick=play;play();
   $('#dictSkip').onclick=()=>{dictState.idx++;renderDictateStep()};
   const check=()=>{
     const ans=$('#dictAns').value.trim();const msg=$('#dictMsg');
-    const ok=ans&&(ans===w.trans||w.trans.indexOf(ans)!==-1||ans.indexOf(w.trans)!==-1);
-    if(ok){dictState.correct++;msg.innerHTML='<div style="color:#388e3c;font-weight:800">✅ 正确！'+w.word+' = '+w.trans+'</div>'}
-    else{dictState.wrong++;const orig=S.english.find(x=>x.word.toLowerCase()===w.word.toLowerCase());if(orig)orig.familiar=false;saveState();msg.innerHTML='<div style="color:#ef5350;font-weight:800">❌ 正确答案：'+w.trans+'（已加入复习本）</div>'}
-    dictState.idx++;setTimeout(renderDictateStep,900);
+    const ok=ans.toLowerCase()===w.word.toLowerCase();
+    if(ok){dictState.correct++;msg.innerHTML='<div style="color:#388e3c;font-weight:800">✅ 正确！拼写就是：'+w.word+'（'+w.trans+'）</div>'}
+    else{
+      dictState.wrong++;
+      const unit=getCurrentUnit();
+      const orig=unit.words.find(x=>x.word.toLowerCase()===w.word.toLowerCase());
+      if(orig)orig.familiar=false;saveState();
+      msg.innerHTML='<div style="color:#ef5350;font-weight:800">❌ 正确答案：'+w.word+'（'+w.trans+'）—— 你写的是：'+(ans||'(空)')+'（已加入复习本）</div>';
+    }
+    dictState.idx++;setTimeout(renderDictateStep,1100);
   };
   $('#dictCheck').onclick=check;$('#dictAns').addEventListener('keydown',e=>{if(e.key==='Enter')check()});
 }
