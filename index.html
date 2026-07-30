@@ -743,64 +743,63 @@ function loadState(){
 }
 function saveState(){try{localStorage.setItem(KEY,JSON.stringify(S));broadcastSync();scheduleCloudPush()}catch(e){}}
 
-/* ============ 在线数据库同步（JSONBin.io 免费API） ============ */
-const CLOUD_KEY='pvz_cloud_bin_id';
+/* ============ 在线数据库同步（JSONBlob.com 免费API，无需注册） ============ */
+const CLOUD_KEY='pvz_cloud_blob_id';
 const CLOUD_TS_KEY='pvz_cloud_ts';
-let cloudBinId=null, cloudPushTimer=null, cloudPullTimer=null;
-let cloudLastUpdate=0, cloudSeq=0;
+const CLOUD_API='https://jsonblob.com/api/jsonBlob';
+let cloudBlobId=null, cloudPushTimer=null, cloudPullTimer=null;
+let cloudLastUpdate=0;
 
-function getCloudBinId(){try{return localStorage.getItem(CLOUD_KEY)}catch(e){return null}}
+function getCloudBlobId(){try{return localStorage.getItem(CLOUD_KEY)}catch(e){return null}}
 function getCloudTs(){try{return parseInt(localStorage.getItem(CLOUD_TS_KEY)||'0')}catch(e){return 0}}
 
-// 深度合并：远端数据优先（以最新修改为准），但嵌套对象会智能合并
+// 深度合并：远端数据优先，嵌套对象智能合并
 function deepMerge(local,remote){
   const result=Object.assign({},local);
   for(const key of Object.keys(remote)){
     const rv=remote[key],lv=local[key];
-    // 数组直接覆盖（如 englishUnits, garden, shop）
     if(Array.isArray(rv)){result[key]=rv;continue}
-    // 对象深度合并（如 tasks, checkin, pet, readingRecord）
     if(rv&&typeof rv==='object'&&!Array.isArray(rv)&&lv&&typeof lv==='object'&&!Array.isArray(lv)){
       result[key]=Object.assign({},lv,rv);
       continue;
     }
-    // 数字取较大值（如 sunshine, streak），但不要超过合理范围
     if(typeof rv==='number'&&typeof lv==='number'){
       result[key]=Math.max(lv,rv);
       continue;
     }
-    // 其他类型远端覆盖
     result[key]=rv;
   }
   return result;
 }
 
-async function createCloudBin(){
+async function createCloudBlob(){
   try{
-    const r=await fetch('https://api.jsonbin.io/v3/b',{
+    const r=await fetch(CLOUD_API,{
       method:'POST',
-      headers:{'Content-Type':'application/json','X-Bin-Private':'false'},
-      body:JSON.stringify({state:S,ts:Date.now(),seq:0})
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify({state:S,ts:Date.now()})
     });
-    if(!r.ok)throw new Error('create failed');
-    const j=await r.json();
-    cloudBinId=j.metadata.id;
-    localStorage.setItem(CLOUD_KEY,cloudBinId);
+    if(!r.ok)throw new Error('create failed: '+r.status);
+    // Blob ID 在 Location header 中：/api/jsonBlob/<uuid>
+    const loc=r.headers.get('Location')||'';
+    const idMatch=loc.match(/\/api\/jsonBlob\/(.+)$/);
+    if(!idMatch)throw new Error('no blob id in response');
+    cloudBlobId=idMatch[1];
+    localStorage.setItem(CLOUD_KEY,cloudBlobId);
     cloudLastUpdate=Date.now();
     localStorage.setItem(CLOUD_TS_KEY,cloudLastUpdate);
-    console.log('☁️ 云端数据库已创建:',cloudBinId);
+    console.log('☁️ 云端数据库已创建:',cloudBlobId);
     return true;
   }catch(e){console.warn('创建云端数据库失败:',e.message);return false}
 }
 
 async function pushToCloud(){
-  if(!cloudBinId)return;
+  if(!cloudBlobId)return;
   try{
-    cloudSeq++;
-    const r=await fetch('https://api.jsonbin.io/v3/b/'+cloudBinId,{
+    const r=await fetch(CLOUD_API+'/'+cloudBlobId,{
       method:'PUT',
-      headers:{'Content-Type':'application/json','X-Bin-Versioning':'false'},
-      body:JSON.stringify({state:S,ts:Date.now(),seq:cloudSeq})
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify({state:S,ts:Date.now()})
     });
     if(r.ok){cloudLastUpdate=Date.now();localStorage.setItem(CLOUD_TS_KEY,cloudLastUpdate);$('#syncDot').classList.remove('syncing')}
   }catch(e){}
@@ -808,26 +807,23 @@ async function pushToCloud(){
 function scheduleCloudPush(){
   if(cloudPushTimer)clearTimeout(cloudPushTimer);
   $('#syncDot').classList.add('syncing');
-  cloudPushTimer=setTimeout(pushToCloud,600);
+  cloudPushTimer=setTimeout(pushToCloud,800);
 }
 
 async function pullFromCloud(){
-  if(!cloudBinId)return false;
+  if(!cloudBlobId)return false;
   try{
-    const r=await fetch('https://api.jsonbin.io/v3/b/'+cloudBinId+'/latest',{
+    const r=await fetch(CLOUD_API+'/'+cloudBlobId,{
       headers:{'Cache-Control':'no-cache'}
     });
     if(!r.ok)return false;
-    const j=await r.json();
-    const remote=j.record;
+    const remote=await r.json();
     if(!remote||!remote.ts)return false;
-    // 比对时间戳：云端比本地更新才拉取
     const localTs=getCloudTs();
     if(remote.ts<=localTs)return false;
     cloudLastUpdate=remote.ts;
     localStorage.setItem(CLOUD_TS_KEY,remote.ts);
     if(remote.state){
-      // 远端数据深度合并到本地（远端优先）
       const merged=deepMerge(defaultState(),deepMerge(S,remote.state));
       S=merged;saveStateLocal();
       console.log('☁️ 云端数据已同步');
@@ -839,13 +835,13 @@ async function pullFromCloud(){
 function saveStateLocal(){try{localStorage.setItem(KEY,JSON.stringify(S));broadcastSync()}catch(e){}}
 
 async function initCloudSync(){
-  cloudBinId=getCloudBinId();
+  cloudBlobId=getCloudBlobId();
   cloudLastUpdate=getCloudTs();
-  if(cloudBinId){
+  if(cloudBlobId){
     const changed=await pullFromCloud();
     if(changed){refreshTop();updateNavDots();renderHome();}
   }else{
-    await createCloudBin();
+    await createCloudBlob();
   }
   // 每4秒轮询云端更新
   cloudPullTimer=setInterval(async()=>{
