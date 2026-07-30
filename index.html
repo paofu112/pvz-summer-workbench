@@ -8,8 +8,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#4caf50">
 <meta name="apple-mobile-web-app-title" content="暑假作业台">
-<link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIuakn+avj+Wkp+aImOawtOWwjSDmgbbpgYflgZzkuJrlj7AiLAogICJzaG9ydF9uYW1lIjogIuadpeS7t+WPlyIsCiAgInN0YXJ0X3VybCI6ICIuLyIsCiAgImRpc3BsYXkiOiAic3RhbmRhbG9uZSIsCiAgImJhY2tncm91bmRfY29sb3IiOiAiIzRjYWY1MCIsCiAgInRoZW1lX2NvbG9yIjogIiM0Y2FmNTAiLAogICJpY29ucyI6IFt7CiAgICAic3JjIjogImRhdGE6aW1hZ2Uvc3ZnK3htbCwlM0NzdmclMjB4bWxucyUzRCUyMmh0dHAlM0ElMkYlMkZ3d3cudzMub3JnJTJGMjAwMCUyRnN2ZyUyMiUyMHZpZXdCb3glM0QlMjIwJTIwMCUyMDEwMCUyMDEwMCUyMiUzRSUzQ3RleHQlMjB5JTNEJTIyLjllbSUyMiUyMGZvbnQtc2l6ZSUzRCUyMjkwJTIyJTNFLSUzRiUyRndGJTNELSUzQyUyRnRleHQlM0UlM0MlMkZzdmclM0UiLAogICAgInNpemVzIjogIjE5MngxOTIiLAogICAgInR5cGUiOiAiaW1hZ2Uvc3ZnK3htbCIKICB9XQp9" />
-<title>🌻 植物大战僵尸 · 暑假作业台</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>暑假作业台 · 植物大战僵尸版</title>
 <style>
 /* ========== PVZ 主题 ========== */
 :root {
@@ -37,7 +39,7 @@ input,textarea,select{font-family:inherit}
   box-shadow:3px 0 20px rgba(0,0,0,.15);
 }
 .brand{display:flex;flex-direction:column;align-items:center;gap:2px;margin-bottom:6px;text-align:center}
-.brand .logo{font-size:38px;line-height:1;filter:drop-shadow(0 3px 4px rgba(0,0,0,.25))}
+.brand .logo{width:46px;height:46px;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(0,0,0,.25));border-radius:50%;background:rgba(255,255,255,.3);padding:4px}
 .brand .name{font-size:11px;font-weight:900;color:#fff;text-shadow:0 2px 3px rgba(0,0,0,.3);letter-spacing:.5px}
 .brand .name small{display:block;font-size:9px;font-weight:600;color:#e8f5e9}
 
@@ -310,7 +312,7 @@ input,textarea,select{font-family:inherit}
   <!-- 左侧导航 -->
   <aside class="sidebar">
     <div class="brand">
-      <div class="logo">🌻</div>
+      <img class="logo" src="icons/icon-192.png" alt="暑假作业台">
       <div class="name">植物大战僵尸<small>暑假作业台</small></div>
     </div>
     <button class="nav-btn active" data-module="home"><span class="ico">🏠</span><span class="lbl">首页</span><span class="dot"></span></button>
@@ -339,7 +341,7 @@ input,textarea,select{font-family:inherit}
     <div class="content" id="content"></div>
   </main>
 </div>
-<button class="fab" id="fab" title="看花园">🌻</button>
+<button class="fab" id="fab" title="看花园"><img src="icons/favicon.png" alt="花园" style="width:38px;height:38px;border-radius:50%"></button>
 <div id="modalRoot"></div>
 <div class="toast" id="toast"></div>
 
@@ -1390,8 +1392,8 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 /* ========== PWA Service Worker ========== */
 if('serviceWorker' in navigator){
   const SW_CODE = `
-const CACHE_NAME = 'pvz-summer-v2';
-const ASSETS = ['.'];
+const CACHE_NAME = 'pvz-summer-v3';
+const ASSETS = ['.', 'manifest.json', 'icons/favicon.png', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
