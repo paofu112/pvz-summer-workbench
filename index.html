@@ -745,10 +745,35 @@ function saveState(){try{localStorage.setItem(KEY,JSON.stringify(S));broadcastSy
 
 /* ============ 在线数据库同步（JSONBin.io 免费API） ============ */
 const CLOUD_KEY='pvz_cloud_bin_id';
+const CLOUD_TS_KEY='pvz_cloud_ts';
 let cloudBinId=null, cloudPushTimer=null, cloudPullTimer=null;
 let cloudLastUpdate=0, cloudSeq=0;
 
 function getCloudBinId(){try{return localStorage.getItem(CLOUD_KEY)}catch(e){return null}}
+function getCloudTs(){try{return parseInt(localStorage.getItem(CLOUD_TS_KEY)||'0')}catch(e){return 0}}
+
+// 深度合并：远端数据优先（以最新修改为准），但嵌套对象会智能合并
+function deepMerge(local,remote){
+  const result=Object.assign({},local);
+  for(const key of Object.keys(remote)){
+    const rv=remote[key],lv=local[key];
+    // 数组直接覆盖（如 englishUnits, garden, shop）
+    if(Array.isArray(rv)){result[key]=rv;continue}
+    // 对象深度合并（如 tasks, checkin, pet, readingRecord）
+    if(rv&&typeof rv==='object'&&!Array.isArray(rv)&&lv&&typeof lv==='object'&&!Array.isArray(lv)){
+      result[key]=Object.assign({},lv,rv);
+      continue;
+    }
+    // 数字取较大值（如 sunshine, streak），但不要超过合理范围
+    if(typeof rv==='number'&&typeof lv==='number'){
+      result[key]=Math.max(lv,rv);
+      continue;
+    }
+    // 其他类型远端覆盖
+    result[key]=rv;
+  }
+  return result;
+}
 
 async function createCloudBin(){
   try{
@@ -762,6 +787,7 @@ async function createCloudBin(){
     cloudBinId=j.metadata.id;
     localStorage.setItem(CLOUD_KEY,cloudBinId);
     cloudLastUpdate=Date.now();
+    localStorage.setItem(CLOUD_TS_KEY,cloudLastUpdate);
     console.log('☁️ 云端数据库已创建:',cloudBinId);
     return true;
   }catch(e){console.warn('创建云端数据库失败:',e.message);return false}
@@ -776,7 +802,7 @@ async function pushToCloud(){
       headers:{'Content-Type':'application/json','X-Bin-Versioning':'false'},
       body:JSON.stringify({state:S,ts:Date.now(),seq:cloudSeq})
     });
-    if(r.ok){cloudLastUpdate=Date.now();$('#syncDot').classList.remove('syncing')}
+    if(r.ok){cloudLastUpdate=Date.now();localStorage.setItem(CLOUD_TS_KEY,cloudLastUpdate);$('#syncDot').classList.remove('syncing')}
   }catch(e){}
 }
 function scheduleCloudPush(){
@@ -795,13 +821,17 @@ async function pullFromCloud(){
     const j=await r.json();
     const remote=j.record;
     if(!remote||!remote.ts)return false;
-    if(remote.ts>cloudLastUpdate){
-      cloudLastUpdate=remote.ts;
-      if(remote.state){
-        const merged=Object.assign(defaultState(),S,remote.state);
-        S=merged;saveStateLocal();
-        return true;
-      }
+    // 比对时间戳：云端比本地更新才拉取
+    const localTs=getCloudTs();
+    if(remote.ts<=localTs)return false;
+    cloudLastUpdate=remote.ts;
+    localStorage.setItem(CLOUD_TS_KEY,remote.ts);
+    if(remote.state){
+      // 远端数据深度合并到本地（远端优先）
+      const merged=deepMerge(defaultState(),deepMerge(S,remote.state));
+      S=merged;saveStateLocal();
+      console.log('☁️ 云端数据已同步');
+      return true;
     }
     return false;
   }catch(e){return false}
@@ -810,18 +840,23 @@ function saveStateLocal(){try{localStorage.setItem(KEY,JSON.stringify(S));broadc
 
 async function initCloudSync(){
   cloudBinId=getCloudBinId();
+  cloudLastUpdate=getCloudTs();
   if(cloudBinId){
     const changed=await pullFromCloud();
-    if(changed){refreshTop();updateNavDots();}
+    if(changed){refreshTop();updateNavDots();renderHome();}
   }else{
     await createCloudBin();
   }
+  // 每4秒轮询云端更新
   cloudPullTimer=setInterval(async()=>{
     const changed=await pullFromCloud();
     if(changed){
       refreshTop();updateNavDots();
       if(current==='home')renderHome();
-      if(current==='garden')renderGarden();
+      else if(current==='garden')renderGarden();
+      else if(current==='english')renderEnglish();
+      else if(current==='chinese')renderChinese();
+      else if(current==='calendar')renderCalendar();
     }
   },4000);
 }
