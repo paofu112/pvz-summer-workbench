@@ -286,6 +286,11 @@ input,textarea,select{font-family:inherit}
 .sync-dot.syncing{background:var(--sun2);animation:pulse .6s infinite}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 
+/* ========== 同步配对 ========== */
+.sync-pair{background:linear-gradient(135deg,#e8f5e9,#fff9c4);border:2px dashed #a5d6a7;border-radius:14px;padding:10px 14px;margin:8px 0;font-size:13px}
+.sync-pair .pair-code{font-family:monospace;font-size:18px;font-weight:900;color:#2e7d32;letter-spacing:2px;background:#fff;padding:2px 8px;border-radius:6px;user-select:all}
+.sync-pair .pair-hint{color:#5d6d5d;font-size:12px;margin-top:4px}
+
 /* ========== 手机适配 ========== */
 @media(max-width:820px){
   :root{--nav-w:60px}
@@ -835,11 +840,17 @@ async function pullFromCloud(){
 function saveStateLocal(){try{localStorage.setItem(KEY,JSON.stringify(S));broadcastSync()}catch(e){}}
 
 async function initCloudSync(){
+  // 首先检查 URL 中是否有配对参数（从其他设备分享的同步链接）
+  const urlPaired=checkUrlPairing();
+  
   cloudBlobId=getCloudBlobId();
   cloudLastUpdate=getCloudTs();
   if(cloudBlobId){
     const changed=await pullFromCloud();
     if(changed){refreshTop();updateNavDots();renderHome();}
+    if(urlPaired){
+      toast('✅ 已自动绑定同步！数据已从另一台设备同步');
+    }
   }else{
     await createCloudBlob();
   }
@@ -855,6 +866,118 @@ async function initCloudSync(){
       else if(current==='calendar')renderCalendar();
     }
   },4000);
+}
+
+/* ============ 多端配对 ============ */
+// 将 Blob ID 压缩为短码（用于显示和手动输入）
+function blobIdToCode(id){
+  if(!id)return '----';
+  // 取 Blob ID 后8位十六进制，转为4位 base36
+  const hex=id.replace(/-/g,'').slice(-8);
+  const num=parseInt(hex,16);
+  return num.toString(36).toUpperCase().padStart(4,'0').slice(-4);
+}
+
+function renderPairCode(){
+  const code=blobIdToCode(cloudBlobId);
+  const el=$('#pairCode');if(el)el.textContent=code;
+}
+
+async function copyPairCode(){
+  // 复制完整 Blob ID（用于跨设备绑定）
+  try{
+    await navigator.clipboard.writeText(cloudBlobId);
+    toast('同步码已复制！在另一台设备上粘贴绑定即可 📋');
+  }catch(e){
+    // 兜底：显示完整ID让用户手动复制
+    const el=$('#pairCode');
+    if(el){
+      el.textContent=cloudBlobId.substring(0,8)+'…';
+      toast('请手动复制同步码（长按上方代码）');
+    }
+  }
+}
+
+async function bindDevice(){
+  const input=$('#bindInput');
+  let targetId=input.value.trim();
+  if(!targetId||targetId.length<4){toast('请输入同步码');return}
+  
+  // 支持短码：如果输入的是4位短码，从本地映射查找
+  if(targetId.length<=8&&!targetId.includes('-')){
+    const map=getPairMap();
+    if(map[targetId.toUpperCase()]){
+      targetId=map[targetId.toUpperCase()];
+    }
+  }
+  
+  // 验证是否为有效 UUID 格式
+  if(!targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)){
+    toast('同步码格式不正确，请检查后重试');
+    return;
+  }
+  
+  if(targetId===cloudBlobId){
+    toast('这已经是当前设备了 😊');
+    return;
+  }
+  
+  // 绑定到目标 Blob
+  cloudBlobId=targetId;
+  localStorage.setItem(CLOUD_KEY,cloudBlobId);
+  localStorage.setItem(CLOUD_TS_KEY,'0');
+  cloudLastUpdate=0;
+  
+  toast('正在同步数据…');
+  const changed=await pullFromCloud();
+  if(changed){
+    refreshTop();updateNavDots();renderHome();
+    toast('✅ 数据同步成功！');
+  }else{
+    toast('⚠️ 已绑定，但云端暂无数据或无法连接');
+  }
+  input.value='';
+}
+
+// 本地映射表（短码→Blob ID）
+const PAIR_MAP_KEY='pvz_pair_map';
+function getPairMap(){
+  try{return JSON.parse(localStorage.getItem(PAIR_MAP_KEY)||'{}')}catch(e){return {}}
+}
+function savePairMap(map){
+  try{localStorage.setItem(PAIR_MAP_KEY,JSON.stringify(map))}catch(e){}
+}
+
+// 初始化时注册配对码
+function registerPairCode(){
+  if(!cloudBlobId)return;
+  const code=blobIdToCode(cloudBlobId);
+  const map=getPairMap();
+  map[code]=cloudBlobId;
+  savePairMap(map);
+}
+
+// 检查 URL 参数中是否有配对信息
+function checkUrlPairing(){
+  try{
+    const params=new URLSearchParams(window.location.search);
+    const pairId=params.get('pair');
+    if(pairId&&pairId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)){
+      // URL 中有配对 Blob ID，自动绑定
+      const currentId=localStorage.getItem(CLOUD_KEY);
+      if(currentId!==pairId){
+        localStorage.setItem(CLOUD_KEY,pairId);
+        localStorage.setItem(CLOUD_TS_KEY,'0');
+        console.log('🔗 从URL自动配对:',pairId.substring(0,8)+'…');
+        // 清除 URL 参数（避免刷新重复配对）
+        if(window.history&&window.history.replaceState){
+          window.history.replaceState({},'',window.location.pathname);
+        }
+        return true;
+      }
+    }
+  }catch(e){}
+  return false;
 }
 
 /* ============ 多端同步（BroadcastChannel + storage 事件） ============ */
@@ -1068,6 +1191,15 @@ function renderHome(){
     '<p style="color:var(--ink2);margin-top:8px">当前阳光：☀️ '+S.sunshine+
     ' <button class="btn ghost sm" id="editShop" style="margin-left:8px">🔒 家长管理</button></p></div>'+
 
+    '<div class="card sync-pair"><h2>🔄 多端同步</h2>'+
+    '<p style="color:#5d6d5d;margin:4px 0">设备码：<span class="pair-code" id="pairCode">---</span></p>'+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">'+
+    '<button class="btn sm sun" id="copyPair">📋 复制同步码</button></div>'+
+    '<p class="pair-hint">📱 在另一台设备：粘贴同步码 → 点「绑定」即可同步</p>'+
+    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+
+    '<input id="bindInput" placeholder="粘贴同步码" style="flex:1;min-width:140px;border:2px solid #a5d6a7;border-radius:8px;padding:6px 10px;font-size:13px;font-family:monospace">'+
+    '<button class="btn sm" id="bindBtn">🔗 绑定</button></div></div>'+
+
     '<div class="card"><h2>🌻 我的花园（共'+S.garden.length+'棵）</h2>'+
     '<div class="garden-grid" id="homeGarden">'+renderGardenGrid()+'</div>'+
     '<div style="margin-top:8px"><button class="btn grass sm" id="goGarden">🌻 去花园看看</button></div></div>';
@@ -1088,6 +1220,11 @@ function renderHome(){
   }
   $('#readStart').onclick=()=>{startReading();renderHome();toast('开始计时阅读…📖')};
   $('#goGarden').onclick=()=>showModule('garden');
+  // 同步配对
+  renderPairCode();
+  $('#copyPair').onclick=()=>{copyPairCode()};
+  $('#bindBtn').onclick=()=>{bindDevice()};
+  $('#bindInput').addEventListener('keydown',e=>{if(e.key==='Enter')bindDevice()});
 }
 
 /* ============ 家长管理商店 ============ */
@@ -1826,6 +1963,7 @@ async function init(){
   showModule('home');
   // 后台启动云端同步
   initCloudSync().then(()=>{
+    registerPairCode();
     refreshTop();updateNavDots();
     if(current==='home')renderHome();
   });
